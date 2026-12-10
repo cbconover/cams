@@ -108,8 +108,10 @@ const REFRESH_MINUTES = 10;       // how often to re-fetch
 const SPEED_PX_PER_SEC = 60;      // ticker scroll speed
 
 // Forecast-model weather for an exact spot (Open-Meteo). Add or remove places freely.
+// Optional elev (meters) corrects the temperature for mountain locations.
 const PLACES = [
-  { name: "Sugarloaf",        lat: 45.03161,  lon: -70.31325 },
+  { name: "Sugarloaf Summit", lat: 45.03161,  lon: -70.31325,  elev: 1291 },   // elev = meters (4,237 ft)
+  { name: "Sugarloaf Base",   lat: 45.052798, lon: -70.308286, elev: 549  },   // base lodge, about 1,800 ft
   { name: "Downtown Camden",  lat: 44.2098,   lon: -69.0648  },
   { name: "Camden Snow Bowl", lat: 44.217216, lon: -69.134667 }
 ];
@@ -153,9 +155,9 @@ const compass = d => (d == null ? "" : COMPASS[Math.round(d / 22.5) % 16]);
 const r0 = n => (n == null || isNaN(n)) ? "–" : Math.round(n);
 
 /* ---- Snowmaking: wet bulb + 1-10 index (bands follow the Snow State wet bulb chart) ---- */
-function wetBulbF(tF, rh) {
-  // Psychrometric wet bulb at sea-level pressure; matches the chart to about 1 degree F.
-  const t = (tF - 32) * 5 / 9, p = 1013.25;
+function wetBulbF(tF, rh, elevM) {
+  // Psychrometric wet bulb; matches the Snow State chart to about 1 degree F at sea level.
+  const t = (tF - 32) * 5 / 9, p = 1013.25 * Math.pow(1 - 2.25577e-5 * (elevM || 0), 5.25588);
   const es = x => x >= 0 ? 6.112 * Math.exp(17.62 * x / (243.12 + x)) : 6.112 * Math.exp(22.46 * x / (272.62 + x));
   const e = Math.min(Math.max(rh, 1), 100) / 100 * es(t);
   let lo = t - 40, hi = t;
@@ -189,7 +191,7 @@ function card(o) {
   if (o.hi != null) stats.push(["High / Low", r0(o.hi) + "° / " + r0(o.lo) + "°"]);
   let snow = "";
   if (o.temp != null && o.humidity != null) {
-    const wb = wetBulbF(o.temp, o.humidity), sm = snowScore(wb);
+    const wb = wetBulbF(o.temp, o.humidity, o.elev), sm = snowScore(wb);
     snow = `<div class="stats"><div class="stat"><b>Wet bulb</b><span>${r0(wb)}°</span></div>` +
            `<div class="stat"><b>Snowmaking</b><span class="band-${sm.band}">${sm.score}/10 · ${sm.label}</span></div></div>`;
   }
@@ -203,27 +205,24 @@ function card(o) {
   </div>`;
 }
 
-async function loadPlaces() {
+async function loadPlace(p) {
   const q = new URLSearchParams({
-    latitude: PLACES.map(p => p.lat).join(","),
-    longitude: PLACES.map(p => p.lon).join(","),
+    latitude: p.lat, longitude: p.lon,
     current: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,is_day",
     daily: "temperature_2m_max,temperature_2m_min",
     temperature_unit: "fahrenheit", wind_speed_unit: "mph",
     timezone: "America/New_York", forecast_days: 1
   });
+  if (p.elev != null) q.set("elevation", p.elev);
   const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q);
   if (!r.ok) throw new Error("open-meteo " + r.status);
-  let data = await r.json();
-  if (!Array.isArray(data)) data = [data];
-  return PLACES.map((p, i) => {
-    const d = data[i], c = d.current;
-    return card({
-      name: p.name, icon: iconFor(c.weather_code, c.is_day), cond: WMO[c.weather_code] || "",
-      temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m,
-      windDir: c.wind_direction_10m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m,
-      hi: d.daily.temperature_2m_max[0], lo: d.daily.temperature_2m_min[0]
-    });
+  const d = await r.json(), c = d.current;
+  return card({
+    name: p.name, icon: iconFor(c.weather_code, c.is_day), cond: WMO[c.weather_code] || "",
+    temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m,
+    windDir: c.wind_direction_10m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m,
+    hi: d.daily.temperature_2m_max[0], lo: d.daily.temperature_2m_min[0],
+    elev: p.elev != null ? p.elev : d.elevation
   });
 }
 
@@ -257,7 +256,7 @@ function render(cards) {
 }
 
 async function refresh() {
-  const settled = await Promise.allSettled([loadPlaces(), ...STATIONS.map(loadStation)]);
+  const settled = await Promise.allSettled([...PLACES.map(loadPlace), ...STATIONS.map(loadStation)]);
   const cards = [];
   settled.forEach(s => {
     if (s.status === "fulfilled") cards.push(...[].concat(s.value).filter(Boolean));
