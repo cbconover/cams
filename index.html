@@ -5,10 +5,13 @@
 <title>Webcam Multiview</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; }
+  :root { --ticker-h: 78px; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+
+  /* ---------- camera grid ---------- */
   .grid {
     display: grid;
-    height: 100vh;
+    height: calc(100vh - var(--ticker-h));
     gap: 2px;
     grid-template-columns: 1fr 1fr;
     grid-template-rows: 1fr 1fr;
@@ -16,14 +19,54 @@
   .cell { position: relative; background: #111; min-height: 0; }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   .label {
-    position: absolute; top: 6px; left: 8px; z-index: 2;
-    font: 600 12px/1 system-ui, sans-serif; color: #fff;
-    background: rgba(0,0,0,.55); padding: 4px 7px; border-radius: 4px;
+    position: absolute; top: 10px; left: 10px; z-index: 2;
+    font: 600 12px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    color: #fff; letter-spacing: -.005em;
+    background: rgba(28,28,30,.55);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    padding: 6px 10px; border-radius: 999px;
     pointer-events: none;
   }
+
+  /* ---------- weather bar ---------- */
+  .ticker {
+    position: fixed; left: 0; right: 0; bottom: 0; height: var(--ticker-h);
+    display: flex; align-items: center;
+    background: rgba(24,24,27,.80);
+    -webkit-backdrop-filter: saturate(180%) blur(28px);
+    backdrop-filter: saturate(180%) blur(28px);
+    border-top: 1px solid rgba(255,255,255,.10);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+    color: #fff; -webkit-font-smoothing: antialiased;
+  }
+  .viewport {
+    flex: 1; overflow: hidden; display: flex; align-items: center;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%);
+            mask-image: linear-gradient(90deg, transparent 0, #000 56px, #000 calc(100% - 56px), transparent 100%);
+  }
+  .track { display: inline-flex; align-items: center; white-space: nowrap; will-change: transform; animation: scroll 60s linear infinite; }
+  @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--shift, 1000px))); } }
+
+  .card {
+    display: inline-flex; align-items: center; gap: 14px;
+    margin-right: 12px; padding: 10px 20px 10px 16px;
+    background: rgba(255,255,255,.075); border-radius: 22px;
+  }
+  .ico   { font-size: 32px; line-height: 1; }
+  .where { display: flex; flex-direction: column; gap: 3px; }
+  .name  { font-size: 15px; font-weight: 600; letter-spacing: -.012em; }
+  .sub   { font-size: 12px; color: rgba(235,235,245,.60); display: inline-flex; align-items: center; gap: 5px; }
+  .live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #30d158; display: inline-block; }
+  .temp  { font-size: 36px; font-weight: 300; letter-spacing: -.03em; font-variant-numeric: tabular-nums; margin: 0 2px 0 4px; }
+  .stats { display: flex; gap: 18px; margin-left: 6px; padding-left: 18px; border-left: 1px solid rgba(255,255,255,.13); }
+  .stat  { display: flex; flex-direction: column; gap: 3px; }
+  .stat b    { font-size: 10px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: rgba(235,235,245,.45); }
+  .stat span { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .stamp { font-size: 12px; color: rgba(235,235,245,.45); padding: 0 24px 0 8px; }
 </style>
 </head>
 <body>
+
 <div class="grid">
 
   <div class="cell">
@@ -51,5 +94,140 @@
   </div>
 
 </div>
+
+<div class="ticker"><div class="viewport"><div class="track" id="track"></div></div></div>
+
+<script>
+/* ============ EDIT THESE ============ */
+const REFRESH_MINUTES = 10;       // how often to re-fetch
+const SPEED_PX_PER_SEC = 60;      // ticker scroll speed
+
+// Forecast-model weather for an exact spot (Open-Meteo). Add or remove places freely.
+const PLACES = [
+  { name: "Sugarloaf",        lat: 45.03161,  lon: -70.31325 },
+  { name: "Downtown Camden",  lat: 44.2098,   lon: -69.0648  },
+  { name: "Camden Snow Bowl", lat: 44.217216, lon: -69.134667 }
+];
+
+// Real weather stations (National Weather Service feed). Shown only if reporting within the last 3 hours.
+const STATIONS = [
+  { name: "Lincolnville", id: "G3175" }
+];
+/* ==================================== */
+
+const WMO = {0:"Clear",1:"Mostly clear",2:"Partly cloudy",3:"Overcast",45:"Fog",48:"Fog",
+  51:"Light drizzle",53:"Drizzle",55:"Heavy drizzle",56:"Freezing drizzle",57:"Freezing drizzle",
+  61:"Light rain",63:"Rain",65:"Heavy rain",66:"Freezing rain",67:"Freezing rain",
+  71:"Light snow",73:"Snow",75:"Heavy snow",77:"Snow grains",
+  80:"Rain showers",81:"Rain showers",82:"Heavy showers",85:"Snow showers",86:"Heavy snow showers",
+  95:"Thunderstorm",96:"Thunderstorm",99:"Thunderstorm"};
+
+function iconFor(code, isDay) {
+  if (code === 0 || code === 1) return isDay ? "☀️" : "🌙";
+  if (code === 2) return isDay ? "⛅️" : "☁️";
+  if (code === 3) return "☁️";
+  if (code === 45 || code === 48) return "🌫️";
+  if ([51,53,55,56,57,61,63,65,66,67,80,81,82].includes(code)) return "🌧️";
+  if ([71,73,75,77,85,86].includes(code)) return "🌨️";
+  if ([95,96,99].includes(code)) return "⛈️";
+  return "🌡️";
+}
+function iconFromText(t) {
+  t = (t || "").toLowerCase();
+  if (/thunder/.test(t)) return "⛈️";
+  if (/snow|flurr|sleet|ice/.test(t)) return "🌨️";
+  if (/rain|shower|drizzle/.test(t)) return "🌧️";
+  if (/fog|mist|haze/.test(t)) return "🌫️";
+  if (/overcast|cloudy/.test(t)) return /partly|mostly clear/.test(t) ? "⛅️" : "☁️";
+  if (/clear|sunny|fair/.test(t)) return "☀️";
+  return "🌡️";
+}
+
+const COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+const compass = d => (d == null ? "" : COMPASS[Math.round(d / 22.5) % 16]);
+const r0 = n => (n == null || isNaN(n)) ? "–" : Math.round(n);
+
+function card(o) {
+  const stats = [];
+  if (o.feels != null) stats.push(["Feels like", r0(o.feels) + "°"]);
+  if (o.humidity != null) stats.push(["Humidity", r0(o.humidity) + "%"]);
+  if (o.wind != null) stats.push(["Wind", (compass(o.windDir) + " " + r0(o.wind) + " mph" + (o.gust && o.gust >= o.wind + 3 ? " · G" + r0(o.gust) : "")).trim()]);
+  if (o.hi != null) stats.push(["High / Low", r0(o.hi) + "° / " + r0(o.lo) + "°"]);
+  const sub = o.live ? `<span class="sub live">Live station</span>` : `<span class="sub">${o.cond || ""}</span>`;
+  return `<div class="card">
+    <span class="ico">${o.icon}</span>
+    <div class="where"><span class="name">${o.name}</span>${sub}</div>
+    <span class="temp">${r0(o.temp)}°</span>
+    <div class="stats">${stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("")}</div>
+  </div>`;
+}
+
+async function loadPlaces() {
+  const q = new URLSearchParams({
+    latitude: PLACES.map(p => p.lat).join(","),
+    longitude: PLACES.map(p => p.lon).join(","),
+    current: "temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,is_day",
+    daily: "temperature_2m_max,temperature_2m_min",
+    temperature_unit: "fahrenheit", wind_speed_unit: "mph",
+    timezone: "America/New_York", forecast_days: 1
+  });
+  const r = await fetch("https://api.open-meteo.com/v1/forecast?" + q);
+  if (!r.ok) throw new Error("open-meteo " + r.status);
+  let data = await r.json();
+  if (!Array.isArray(data)) data = [data];
+  return PLACES.map((p, i) => {
+    const d = data[i], c = d.current;
+    return card({
+      name: p.name, icon: iconFor(c.weather_code, c.is_day), cond: WMO[c.weather_code] || "",
+      temp: c.temperature_2m, feels: c.apparent_temperature, humidity: c.relative_humidity_2m,
+      windDir: c.wind_direction_10m, wind: c.wind_speed_10m, gust: c.wind_gusts_10m,
+      hi: d.daily.temperature_2m_max[0], lo: d.daily.temperature_2m_min[0]
+    });
+  });
+}
+
+async function loadStation(s) {
+  const r = await fetch(`https://api.weather.gov/stations/${s.id}/observations/latest`);
+  if (!r.ok) throw new Error("nws " + r.status);
+  const p = (await r.json()).properties;
+  const ageH = (Date.now() - new Date(p.timestamp)) / 3.6e6;
+  if (p.temperature.value == null || ageH > 3) return null;     // stale or empty: hide it
+  const F = c => c == null ? null : c * 9 / 5 + 32;
+  const mph = k => k == null ? null : k * 0.621371;
+  const feelsC = p.windChill.value != null ? p.windChill.value : p.heatIndex.value;
+  return card({
+    name: s.name, live: true, icon: iconFromText(p.textDescription),
+    temp: F(p.temperature.value), feels: F(feelsC), humidity: p.relativeHumidity.value,
+    windDir: p.windDirection.value, wind: mph(p.windSpeed.value), gust: mph(p.windGust.value)
+  });
+}
+
+function render(cards) {
+  const track = document.getElementById("track");
+  const stamp = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const one = cards.join("") + `<span class="stamp">Updated ${stamp}</span>`;
+  track.style.animation = "none";
+  track.innerHTML = one;
+  const w1 = track.scrollWidth;
+  const copies = Math.max(2, Math.ceil((window.innerWidth * 2) / w1) + 1);
+  track.innerHTML = one.repeat(copies);
+  track.style.setProperty("--shift", w1 + "px");
+  track.style.animation = `scroll ${w1 / SPEED_PX_PER_SEC}s linear infinite`;
+}
+
+async function refresh() {
+  const settled = await Promise.allSettled([loadPlaces(), ...STATIONS.map(loadStation)]);
+  const cards = [];
+  settled.forEach(s => {
+    if (s.status === "fulfilled") cards.push(...[].concat(s.value).filter(Boolean));
+    else console.warn("weather source failed:", s.reason);
+  });
+  if (cards.length) render(cards);
+}
+
+refresh();
+setInterval(refresh, REFRESH_MINUTES * 60 * 1000);
+window.addEventListener("resize", () => { clearTimeout(window.__rz); window.__rz = setTimeout(refresh, 400); });
+</script>
 </body>
 </html>
