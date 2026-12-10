@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Webcam Multiview</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  .grid {
+    display: grid;
+    height: 100vh;
+    gap: 2px;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+  .cell { position: relative; background: #111; min-height: 0; }
+  iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  .label {
+    position: absolute; top: 6px; left: 8px; z-index: 2;
+    font: 600 12px/1 system-ui, sans-serif; color: #fff;
+    background: rgba(0,0,0,.55); padding: 4px 7px; border-radius: 4px;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div class="grid">
+
+  <div class="cell">
+    <span class="label">Cam 1</span>
+    <iframe referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
+      src="https://www.youtube.com/embed/ZIsGF8yE1Rs?autoplay=1&mute=1&playsinline=1"></iframe>
+  </div>
+
+  <div class="cell">
+    <span class="label">Camden Yacht Club</span>
+    <iframe referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; fullscreen" allowfullscreen
+      src="https://live7.brownrice.com/embed/camdenyachtclubharborview"></iframe>
+  </div>
+
+  <div class="cell">
+    <span class="label">Sugarloaf 1</span>
+    <iframe referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
+      src="https://www.youtube.com/embed/j8VVBhJdyqY?autoplay=1&mute=1&playsinline=1"></iframe>
+  </div>
+
+  <div class="cell">
+    <span class="label">Sugarloaf 2</span>
+    <iframe referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen
+      src="https://www.youtube.com/embed/e66yj2vN96A?autoplay=1&mute=1&playsinline=1"></iframe>
+  </div>
+
+</div>
+</body>
+</html>
