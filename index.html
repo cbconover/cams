@@ -62,6 +62,11 @@
   .stat  { display: flex; flex-direction: column; gap: 3px; }
   .stat b    { font-size: 10px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; color: rgba(235,235,245,.45); }
   .stat span { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .band-great     { color: #a68bff; }
+  .band-good      { color: #6f95ff; }
+  .band-marginal  { color: #8fd6ff; }
+  .band-borderline{ color: #ffd98a; }
+  .band-warm      { color: #ff453a; font-weight: 700; background: rgba(255,69,58,.18); padding: 2px 9px; margin: -2px -9px; border-radius: 999px; }
   .stamp { font-size: 12px; color: rgba(235,235,245,.45); padding: 0 24px 0 8px; }
 </style>
 </head>
@@ -147,18 +152,54 @@ const COMPASS = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW",
 const compass = d => (d == null ? "" : COMPASS[Math.round(d / 22.5) % 16]);
 const r0 = n => (n == null || isNaN(n)) ? "–" : Math.round(n);
 
+/* ---- Snowmaking: wet bulb + 1-10 index (bands follow the Snow State wet bulb chart) ---- */
+function wetBulbF(tF, rh) {
+  // Psychrometric wet bulb at sea-level pressure; matches the chart to about 1 degree F.
+  const t = (tF - 32) * 5 / 9, p = 1013.25;
+  const es = x => x >= 0 ? 6.112 * Math.exp(17.62 * x / (243.12 + x)) : 6.112 * Math.exp(22.46 * x / (272.62 + x));
+  const e = Math.min(Math.max(rh, 1), 100) / 100 * es(t);
+  let lo = t - 40, hi = t;
+  for (let i = 0; i < 50; i++) {
+    const m = (lo + hi) / 2;
+    if (es(m) - 0.00066 * (1 + 0.00115 * m) * p * (t - m) > e) hi = m; else lo = m;
+  }
+  return ((lo + hi) / 2) * 9 / 5 + 32;
+}
+const SNOW_POINTS = [[12, 10], [18, 8], [22, 6], [27, 3], [28, 2]];   // [wet bulb F, score]; 29F or higher = 0
+function snowScore(wb) {
+  const w = Math.round(wb);
+  let score;
+  if (w >= 29) score = 0;                                   // too warm: snowmaking not possible
+  else if (wb <= SNOW_POINTS[0][0]) score = 10;
+  else if (wb >= SNOW_POINTS[SNOW_POINTS.length - 1][0]) score = 2;
+  else for (let i = 1; i < SNOW_POINTS.length; i++) {
+    const [x0, y0] = SNOW_POINTS[i - 1], [x1, y1] = SNOW_POINTS[i];
+    if (wb <= x1) { score = y0 + (y1 - y0) * (wb - x0) / (x1 - x0); break; }
+  }
+  const band = w <= 18 ? ["great", "Great"] : w <= 22 ? ["good", "Good"] :
+               w <= 27 ? ["marginal", "Marginal"] : w === 28 ? ["borderline", "Borderline"] : ["warm", "Too warm"];
+  return { score: Math.round(score), band: band[0], label: band[1] };
+}
+
 function card(o) {
   const stats = [];
   if (o.feels != null) stats.push(["Feels like", r0(o.feels) + "°"]);
   if (o.humidity != null) stats.push(["Humidity", r0(o.humidity) + "%"]);
   if (o.wind != null) stats.push(["Wind", (compass(o.windDir) + " " + r0(o.wind) + " mph" + (o.gust && o.gust >= o.wind + 3 ? " · G" + r0(o.gust) : "")).trim()]);
   if (o.hi != null) stats.push(["High / Low", r0(o.hi) + "° / " + r0(o.lo) + "°"]);
+  let snow = "";
+  if (o.temp != null && o.humidity != null) {
+    const wb = wetBulbF(o.temp, o.humidity), sm = snowScore(wb);
+    snow = `<div class="stats"><div class="stat"><b>Wet bulb</b><span>${r0(wb)}°</span></div>` +
+           `<div class="stat"><b>Snowmaking</b><span class="band-${sm.band}">${sm.score}/10 · ${sm.label}</span></div></div>`;
+  }
   const sub = o.live ? `<span class="sub live">Live station</span>` : `<span class="sub">${o.cond || ""}</span>`;
   return `<div class="card">
     <span class="ico">${o.icon}</span>
     <div class="where"><span class="name">${o.name}</span>${sub}</div>
     <span class="temp">${r0(o.temp)}°</span>
     <div class="stats">${stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("")}</div>
+    ${snow}
   </div>`;
 }
 
